@@ -156,12 +156,13 @@ hr{border:0;border-top:1px solid #eee;margin:20px 0}
 <div class="formgrid">
 <div class="field"><label>Cuenta</label><select id="movementAccount" required></select></div>
 <div class="field"><label>Tipo</label><select id="movementType">
-<option value="test">Prueba</option><option value="activation">Activación / Overlay</option><option value="reset">Reinicio</option><option value="other_expense">Otro gasto</option><option value="payout">Retiro realmente cobrado</option><option value="fondeo">Fondeo conseguido</option>
+<option value="test">Prueba</option><option value="activation">Activación / Overlay</option><option value="reset">Reinicio</option><option value="other_expense">Otro gasto</option><option value="payout">Retiro realmente cobrado</option><option value="fondeo">Fondeo conseguido</option><option value="burned">Cuenta quemada</option>
 </select></div>
-<div class="field"><label>Importe</label><input id="amount" type="number" min=".01" step=".01" required></div>
-<div class="field"><label>Moneda</label><select id="movementCurrency" onchange="updateFxHelp('movementCurrency','movementFx')"><option>USD</option><option>EUR</option></select></div>
-<div class="field"><label>Cambio a EUR</label><input id="movementFx" type="number" min=".000001" step=".000001" value=".92" required></div>
-<div class="field"><label>Fecha</label><input id="movementDate" type="date" required></div>
+<div class="field" id="movementAmountField"><label id="movementAmountLabel">Importe</label><input id="amount" type="number" min=".01" step=".01" required></div>
+<div class="field" id="movementCurrencyField"><label>Moneda</label><select id="movementCurrency" onchange="updateFxHelp('movementCurrency','movementFx')"><option>USD</option><option>EUR</option></select></div>
+<div class="field" id="movementFxField"><label>Cambio a EUR</label><input id="movementFx" type="number" min=".000001" step=".000001" value=".92" required></div>
+<div class="field"><label id="movementDateLabel">Fecha</label><input id="movementDate" type="date" required></div>
+<div class="field hidden" id="fundedNameField"><label>Nuevo nombre de la cuenta fondeada</label><input id="fundedAccountName" placeholder="PRO 001"></div>
 <div class="field"><label>Descripción</label><input id="description"></div>
 </div>
 <button type="submit">Guardar movimiento</button>
@@ -173,7 +174,7 @@ hr{border:0;border-top:1px solid #eee;margin:20px 0}
 <section class="panel">
 <h2>Todas mis cuentas prop</h2>
 <div class="tablewrap"><table>
-<thead><tr><th>EMPRESA</th><th>CUENTA</th><th>MODALIDAD</th><th>TAMAÑO</th><th>ESTADO</th><th>COMPRA</th><th>FONDEO</th><th>ACCIÓN</th></tr></thead>
+<thead><tr><th>EMPRESA</th><th>CUENTA</th><th>MODALIDAD</th><th>TAMAÑO</th><th>ESTADO</th><th>COMPRA</th><th>FONDEO</th><th>QUEMA</th><th>ACCIÓN</th></tr></thead>
 <tbody id="accounts"></tbody></table></div>
 </section>
 
@@ -271,8 +272,21 @@ const $=id=>document.getElementById(id);
 const money=(n,c="USD")=>new Intl.NumberFormat("es-ES",{style:"currency",currency:c}).format(Number(n)||0);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const statusNames={evaluation:"En evaluación",funded:"Fondeada",burned:"Quemada",alive:"Viva"};
-const movementNames={test:"Prueba",activation:"Activación",reset:"Reinicio",payout:"Retiro cobrado",other_expense:"Otro gasto",fondeo:"Fondeo conseguido"};
+const movementNames={test:"Prueba",activation:"Activación",reset:"Reinicio",payout:"Retiro cobrado",other_expense:"Otro gasto",fondeo:"Fondeo conseguido",burned:"Cuenta quemada"};
 const transactionNames={deposit:"Depósito",withdrawal:"Retirada",trade_profit:"Ganancia",trade_loss:"Pérdida",commission:"Comisión",swap:"Swap",other:"Otro"};
+function nextFundedName(){
+ const numbers=accounts.map(a=>String(a.account_name||"").match(/\bPRO[\s-]*0*(\d+)\b/i)?.[1]).filter(Boolean).map(Number);
+ return `PRO ${String(Math.max(0,...numbers)+1).padStart(3,"0")}`;
+}
+function updateMovementFields(){
+ const type=$("movementType").value,burned=type==="burned",funded=type==="fondeo",amount=$("amount");
+ ["movementAmountField","movementCurrencyField","movementFxField"].forEach(id=>$(id).classList.toggle("hidden",burned));
+ $("fundedNameField").classList.toggle("hidden",!funded);
+ $("movementDateLabel").textContent=burned?"Fecha de quema":funded?"Fecha de fondeo":"Fecha";
+ amount.required=!burned;amount.min=burned?"0":".01";
+ if(burned)amount.value="0";else if(amount.value==="0")amount.value="";
+ if(funded)$("fundedAccountName").value=nextFundedName();
+}
 
 function notify(s){$("message").textContent=s;$("message").classList.remove("hidden");window.scrollTo({top:0,behavior:"smooth"});}
 function errorMessage(e){console.error(e);notify(e.message||"Ha ocurrido un error.");}
@@ -340,16 +354,27 @@ async function addAccount(e){
 async function addMovement(e){
  e.preventDefault();
  try{
-  const currency=$("movementCurrency").value,amount=Number($("amount").value);
-  if(amount<=0)throw Error("El importe debe ser mayor que cero.");
-  const accountId=$("movementAccount").value,type=$("movementType").value,date=$("movementDate").value;
-  const {error}=await db.from("movements").insert({owner_id:user.id,account_id:accountId,movement_type:type,amount,movement_date:date,description:$("description").value.trim(),currency,fx_to_eur:fxValue(currency,$("movementFx").value)});
+  const currency=$("movementCurrency").value,type=$("movementType").value,date=$("movementDate").value;
+  const amount=type==="burned"?0:Number($("amount").value||0);
+  if(type!=="burned"&&amount<=0)throw Error("El importe debe ser mayor que cero.");
+  const accountId=$("movementAccount").value;
+  const account=accounts.find(a=>a.id===accountId);
+  const oldName=account?.account_name||"Cuenta";
+  const newName=type==="fondeo"?($("fundedAccountName").value.trim()||oldName):oldName;
+  const renameNote=type==="fondeo"&&newName!==oldName?`Renombrada de ${oldName} a ${newName}.`:"";
+  const description=[$("description").value.trim(),renameNote].filter(Boolean).join(" · ");
+  const rate=fxValue(currency,$("movementFx").value);
+  const {error}=await db.from("movements").insert({owner_id:user.id,account_id:accountId,movement_type:type,amount,movement_date:date,description,currency,fx_to_eur:rate});
   if(error)throw error;
   if(type==="fondeo"){
-   const result=await db.from("accounts").update({status:"funded",funded_date:date}).eq("id",accountId);
+   const result=await db.from("accounts").update({status:"funded",funded_date:date,account_name:newName}).eq("id",accountId);
    if(result.error)throw result.error;
   }
-  $("movementForm").reset();$("movementFx").value=".92";setDates();await loadData();notify("Movimiento guardado.");
+  if(type==="burned"){
+   const result=await db.from("accounts").update({status:"burned"}).eq("id",accountId);
+   if(result.error)throw result.error;
+  }
+  $("movementForm").reset();$("movementFx").value=".92";setDates();updateMovementFields();await loadData();notify("Movimiento guardado.");
  }catch(e){errorMessage(e);}
 }
 async function deleteAccount(id){
@@ -494,7 +519,7 @@ async function deleteTradingTransaction(id){
 function accountCostsEUR(a){
  let total=amountInEUR(a.purchase_cost,a.purchase_currency||"USD",a.purchase_fx_to_eur);
  for(const m of movements.filter(x=>x.account_id===a.id)){
-  if(m.movement_type==="payout"||m.movement_type==="fondeo")continue;
+  if(m.movement_type==="payout"||m.movement_type==="fondeo"||m.movement_type==="burned")continue;
   total+=amountInEUR(m.amount,m.currency||"USD",m.fx_to_eur);
  }return total;
 }
@@ -520,7 +545,7 @@ function renderCharts(){
  accounts.forEach(a=>addMonth(a.purchase_date,"investment",amountInEUR(a.purchase_cost,a.purchase_currency||"USD",a.purchase_fx_to_eur)));
  movements.forEach(m=>{
   if(m.movement_type==="payout")addMonth(m.movement_date,"payouts",amountInEUR(m.amount,m.currency||"USD",m.fx_to_eur));
-  else if(m.movement_type!=="fondeo")addMonth(m.movement_date,"investment",amountInEUR(m.amount,m.currency||"USD",m.fx_to_eur));
+  else if(m.movement_type!=="fondeo"&&m.movement_type!=="burned")addMonth(m.movement_date,"investment",amountInEUR(m.amount,m.currency||"USD",m.fx_to_eur));
  });
  const months=Object.keys(monthly).sort();
  charts.monthly=new Chart($("chartMonthly"),{
@@ -575,8 +600,9 @@ function render(){
 
  $("accounts").innerHTML=accounts.map(a=>{
   const opts=["evaluation","funded","burned","alive"].map(s=>`<option value="${s}" ${a.status===s?"selected":""}>${statusNames[s]}</option>`).join("");
-  return `<tr><td>${esc(firmName(a.firm_id))}</td><td>${esc(a.account_name)}</td><td>${esc(a.account_type||"")}</td><td>${money(a.account_size,"USD")}</td><td><select onchange="changeStatus('${a.id}',this.value)">${opts}</select></td><td>${esc(a.purchase_date||"")}</td><td>${esc(a.funded_date||"Pendiente")}</td><td><button class="danger" onclick="deleteAccount('${a.id}')">Eliminar</button></td></tr>`;
- }).join("")||"<tr><td colspan='8'>Todavía no hay cuentas.</td></tr>";
+  const burnedDate=movements.find(m=>m.account_id===a.id&&m.movement_type==="burned")?.movement_date;
+  return `<tr><td>${esc(firmName(a.firm_id))}</td><td>${esc(a.account_name)}</td><td>${esc(a.account_type||"")}</td><td>${money(a.account_size,"USD")}</td><td><select onchange="changeStatus('${a.id}',this.value)">${opts}</select></td><td>${esc(a.purchase_date||"")}</td><td>${esc(a.funded_date||"Pendiente")}</td><td>${esc(burnedDate||"—")}</td><td><button class="danger" onclick="deleteAccount('${a.id}')">Eliminar</button></td></tr>`;
+ }).join("")||"<tr><td colspan='9'>Todavía no hay cuentas.</td></tr>";
 
  $("movements").innerHTML=movements.map(m=>{
   const a=accounts.find(x=>x.id===m.account_id);
@@ -655,10 +681,11 @@ function exportMonthlyCSV(){
 
 $("accountForm").addEventListener("submit",addAccount);
 $("movementForm").addEventListener("submit",addMovement);
+$("movementType").addEventListener("change",updateMovementFields);
 $("tradingForm").addEventListener("submit",addTradingTransaction);
 $("monthlyForm").addEventListener("submit",addMonthlySummary);
 $("transactionType").addEventListener("change",()=>{$("balanceEffectField").classList.toggle("hidden",$("transactionType").value!=="other");});
-setDates();checkSession();
+setDates();updateMovementFields();checkSession();
 </script>
 </body>
 </html>

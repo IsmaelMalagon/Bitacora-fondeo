@@ -13,6 +13,7 @@
  <meta name="apple-mobile-web-app-status-bar-style" content="default">
  <title>Bitácora de Fondeo Pro</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#f0f0f5;color:#20242a;font-family:Arial,sans-serif}
@@ -112,6 +113,17 @@ hr{border:0;border-top:1px solid #eee;margin:20px 0}
 </section>
 
 <section class="panel">
+<h2>Estadísticas de fondeo</h2>
+<div class="grid">
+<div class="metric"><h3>Inversión, retiros y resultado</h3><canvas id="chartEconomics" height="220"></canvas></div>
+<div class="metric"><h3>Inversión y retiros por mes</h3><canvas id="chartMonthly" height="220"></canvas></div>
+<div class="metric"><h3>Cuentas por estado actual</h3><canvas id="chartStatus" height="220"></canvas></div>
+<div class="metric"><h3>Evolución acumulada de cuentas</h3><canvas id="chartEvolution" height="220"></canvas></div>
+</div>
+<p class="notice">Los importes se expresan en euros. La evolución cuenta compras y eventos de fondeo por su fecha registrada.</p>
+</section>
+
+<section class="panel">
 <div class="actions" style="justify-content:space-between;align-items:center">
 <h2>Empresas de fondeo</h2><button class="secondary" onclick="addFirm()">+ Añadir empresa</button>
 </div>
@@ -127,8 +139,9 @@ hr{border:0;border-top:1px solid #eee;margin:20px 0}
 <div class="field"><label>Nombre o número</label><input id="accountName" required></div>
 <div class="field"><label>Modalidad</label><input id="accountType" placeholder="Challenge, Flex, Swing..." required></div>
 <div class="field"><label>Tamaño USD</label><input id="accountSize" type="number" min="0" step=".01" value="50000" required></div>
-<div class="field"><label>Estado inicial</label><select id="status"><option value="evaluation">En evaluación</option><option value="alive">Viva</option><option value="burned">Quemada</option></select></div>
+<div class="field"><label>Estado inicial</label><select id="status"><option value="evaluation">En evaluación</option><option value="alive">Viva</option><option value="funded">Fondeada</option><option value="burned">Quemada</option></select></div>
 <div class="field"><label>Fecha de compra</label><input id="purchaseDate" type="date" required></div>
+<div class="field"><label>Fecha de fondeo (si ya está fondeada)</label><input id="fundedDate" type="date"></div>
 <div class="field"><label>Coste de compra</label><input id="purchaseCost" type="number" min="0" step=".01" value="0" required></div>
 <div class="field"><label>Moneda</label><select id="purchaseCurrency" onchange="updateFxHelp('purchaseCurrency','purchaseFx')"><option>USD</option><option>EUR</option></select></div>
 <div class="field"><label>Cambio a EUR</label><input id="purchaseFx" type="number" min=".000001" step=".000001" value=".92" required></div>
@@ -319,7 +332,7 @@ async function addAccount(e){
  e.preventDefault();
  try{
   const currency=$("purchaseCurrency").value;
-  const payload={owner_id:user.id,firm_id:$("firm").value,account_name:$("accountName").value.trim(),account_type:$("accountType").value.trim(),account_size:Number($("accountSize").value),status:$("status").value,purchase_date:$("purchaseDate").value,purchase_cost:Number($("purchaseCost").value),purchase_currency:currency,purchase_fx_to_eur:fxValue(currency,$("purchaseFx").value)};
+  const payload={owner_id:user.id,firm_id:$("firm").value,account_name:$("accountName").value.trim(),account_type:$("accountType").value.trim(),account_size:Number($("accountSize").value),status:$("status").value,purchase_date:$("purchaseDate").value,funded_date:$("status").value==="funded"?($("fundedDate").value||null):null,purchase_cost:Number($("purchaseCost").value),purchase_currency:currency,purchase_fx_to_eur:fxValue(currency,$("purchaseFx").value)};
   const {error}=await db.from("accounts").insert(payload);if(error)throw error;
   $("accountForm").reset();$("accountSize").value="50000";$("purchaseCost").value="0";$("purchaseFx").value=".92";setDates();await loadData();notify("Cuenta de fondeo guardada.");
  }catch(e){errorMessage(e);}
@@ -329,8 +342,14 @@ async function addMovement(e){
  try{
   const currency=$("movementCurrency").value,amount=Number($("amount").value);
   if(amount<=0)throw Error("El importe debe ser mayor que cero.");
-  const {error}=await db.from("movements").insert({owner_id:user.id,account_id:$("movementAccount").value,movement_type:$("movementType").value,amount,movement_date:$("movementDate").value,description:$("description").value.trim(),currency,fx_to_eur:fxValue(currency,$("movementFx").value)});
-  if(error)throw error;$("movementForm").reset();$("movementFx").value=".92";setDates();await loadData();notify("Movimiento guardado.");
+  const accountId=$("movementAccount").value,type=$("movementType").value,date=$("movementDate").value;
+  const {error}=await db.from("movements").insert({owner_id:user.id,account_id:accountId,movement_type:type,amount,movement_date:date,description:$("description").value.trim(),currency,fx_to_eur:fxValue(currency,$("movementFx").value)});
+  if(error)throw error;
+  if(type==="fondeo"){
+   const result=await db.from("accounts").update({status:"funded",funded_date:date}).eq("id",accountId);
+   if(result.error)throw result.error;
+  }
+  $("movementForm").reset();$("movementFx").value=".92";setDates();await loadData();notify("Movimiento guardado.");
  }catch(e){errorMessage(e);}
 }
 async function deleteAccount(id){
@@ -342,7 +361,10 @@ async function deleteMovement(id){
  const {error}=await db.from("movements").delete().eq("id",id);if(error){errorMessage(error);return;}await loadData();notify("Movimiento eliminado.");
 }
 async function changeStatus(id,status){
- const {error}=await db.from("accounts").update({status}).eq("id",id);if(error){errorMessage(error);return;}await loadData();
+ const account=accounts.find(a=>a.id===id);
+ const update={status};
+ if(status==="funded"&&!account?.funded_date)update.funded_date=today();
+ const {error}=await db.from("accounts").update(update).eq("id",id);if(error){errorMessage(error);return;}await loadData();
 }
 
 async function addTradingAccount(){
@@ -478,6 +500,59 @@ function accountCostsEUR(a){
 }
 function accountPayoutsEUR(a){return movements.filter(m=>m.account_id===a.id&&m.movement_type==="payout").reduce((s,m)=>s+amountInEUR(m.amount,m.currency||"USD",m.fx_to_eur),0);}
 
+const charts={economics:null,monthly:null,status:null,evolution:null};
+function renderCharts(){
+ if(typeof Chart==="undefined")return;
+ Object.keys(charts).forEach(key=>{if(charts[key]){charts[key].destroy();charts[key]=null;}});
+
+ const investment=accounts.reduce((s,a)=>s+accountCostsEUR(a),0);
+ const payouts=accounts.reduce((s,a)=>s+accountPayoutsEUR(a),0);
+ charts.economics=new Chart($("chartEconomics"),{
+  type:"bar",data:{labels:["Inversión","Retiros cobrados","Resultado neto"],datasets:[{data:[investment,payouts,payouts-investment],backgroundColor:["#e49b45","#239b69",payouts>=investment?"#397fc4":"#c74444"]}]},
+  options:{responsive:true,plugins:{legend:{display:false}},scales:{y:{beginAtZero:true}}}
+ });
+
+ const monthly={};
+ const addMonth=(date,key,amount)=>{
+  if(!date)return;const month=String(date).slice(0,7);if(!/^\d{4}-\d{2}$/.test(month))return;
+  if(!monthly[month])monthly[month]={investment:0,payouts:0};monthly[month][key]+=amount;
+ };
+ accounts.forEach(a=>addMonth(a.purchase_date,"investment",amountInEUR(a.purchase_cost,a.purchase_currency||"USD",a.purchase_fx_to_eur)));
+ movements.forEach(m=>{
+  if(m.movement_type==="payout")addMonth(m.movement_date,"payouts",amountInEUR(m.amount,m.currency||"USD",m.fx_to_eur));
+  else if(m.movement_type!=="fondeo")addMonth(m.movement_date,"investment",amountInEUR(m.amount,m.currency||"USD",m.fx_to_eur));
+ });
+ const months=Object.keys(monthly).sort();
+ charts.monthly=new Chart($("chartMonthly"),{
+  type:"bar",data:{labels:months.map(m=>{const [y,mo]=m.split("-");return `${mo}/${y}`;}),datasets:[{label:"Inversión (€)",data:months.map(m=>monthly[m].investment),backgroundColor:"#e49b45"},{label:"Retiros (€)",data:months.map(m=>monthly[m].payouts),backgroundColor:"#239b69"}]},
+  options:{responsive:true,scales:{y:{beginAtZero:true}}}
+ });
+
+ const statusKeys=["evaluation","alive","funded","burned"];
+ const statusLabels={evaluation:"En evaluación",alive:"Viva",funded:"Fondeada",burned:"Quemada"};
+ charts.status=new Chart($("chartStatus"),{
+  type:"doughnut",data:{labels:statusKeys.map(k=>statusLabels[k]),datasets:[{data:statusKeys.map(k=>accounts.filter(a=>a.status===k).length),backgroundColor:["#397fc4","#239b69","#176fc2","#e49b45"]}]},
+  options:{responsive:true,plugins:{legend:{position:"bottom"}}}
+ });
+
+ const fundedDates=new Map();
+ movements.filter(m=>m.movement_type==="fondeo"&&m.movement_date).forEach(m=>{
+  const old=fundedDates.get(m.account_id);if(!old||String(m.movement_date)<old)fundedDates.set(m.account_id,String(m.movement_date).slice(0,10));
+ });
+ accounts.forEach(a=>{if(a.funded_date)fundedDates.set(a.id,String(a.funded_date).slice(0,10));});
+ const dateSet=new Set(accounts.map(a=>String(a.purchase_date||"").slice(0,10)).filter(Boolean));
+ for(const date of fundedDates.values())dateSet.add(date);
+ const dates=[...dateSet].sort();
+ if(dates.length){const first=new Date(`${dates[0]}T12:00:00`);first.setDate(first.getDate()-1);dates.unshift(`${first.getFullYear()}-${String(first.getMonth()+1).padStart(2,"0")}-${String(first.getDate()).padStart(2,"0")}`);}
+ let purchased=0,funded=0;
+ const purchaseCounts=dates.map((date,i)=>{if(i>0)purchased+=accounts.filter(a=>String(a.purchase_date||"").slice(0,10)===date).length;return purchased;});
+ const fundedCounts=dates.map((date,i)=>{if(i>0)funded+=[...fundedDates.values()].filter(d=>d===date).length;return funded;});
+ charts.evolution=new Chart($("chartEvolution"),{
+  type:"line",data:{labels:dates,datasets:[{label:"Cuentas compradas",data:purchaseCounts,borderColor:"#397fc4",tension:.25},{label:"Cuentas fondeadas",data:fundedCounts,borderColor:"#239b69",tension:.25}]},
+  options:{responsive:true,scales:{y:{beginAtZero:true,ticks:{precision:0,stepSize:1}}}}
+ });
+}
+
 function render(){
  const firmName=id=>firms.find(f=>f.id===id)?.name||"Empresa";
  const accountName=id=>accounts.find(a=>a.id===id)?.account_name||"Cuenta";
@@ -552,6 +627,7 @@ function render(){
   const balance=balanceById.get(t.id);
   return `<tr><td>${esc(t.transaction_date)}</td><td>${esc(tradingName(t.trading_account_id))}</td><td>${esc(transactionNames[t.transaction_type]||t.transaction_type)}</td><td>${money(t.amount,t.currency||"USD")}</td><td>${effect}${money(t.amount,t.currency||"USD")}</td><td><strong>${balance===undefined?"—":money(balance,t.currency||"USD")}</strong></td><td>${esc(t.description||"")}</td><td><button class="danger" onclick="deleteTradingTransaction('${t.id}')">Eliminar</button></td></tr>`;
  }).join("")||"<tr><td colspan='8'>Todavía no hay operaciones MT5.</td></tr>";
+ renderCharts();
 }
 
 function downloadCSV(filename,rows){

@@ -586,7 +586,8 @@ function render(){
  $("net").textContent=money(net,"EUR");$("net").className="profit "+(net>=0?"green":"red");
  $("count").textContent=accounts.length;$("fundedCount").textContent=accounts.filter(a=>a.status==="funded").length;$("burnedCount").textContent=accounts.filter(a=>a.status==="burned").length;$("investment").textContent=money(investment,"EUR");
  $("firm").innerHTML=firms.map(f=>`<option value="${f.id}">${esc(f.name)}</option>`).join("");
- $("movementAccount").innerHTML=accounts.map(a=>`<option value="${a.id}">${esc(firmName(a.firm_id))} - ${esc(a.account_name)}</option>`).join("");
+ const selectableAccounts=accounts.filter(a=>a.status!=="burned");
+ $("movementAccount").innerHTML=selectableAccounts.map(a=>`<option value="${a.id}">${esc(firmName(a.firm_id))} - ${esc(a.account_name)}</option>`).join("")||`<option value="">No hay cuentas disponibles: todas están quemadas.</option>`;
 
  $("companies").innerHTML=firms.map(f=>{
   const list=accounts.filter(a=>a.firm_id===f.id),cost=list.reduce((s,a)=>s+accountCostsEUR(a),0),paid=list.reduce((s,a)=>s+accountPayoutsEUR(a),0),result=paid-cost;

@@ -30,7 +30,7 @@ h2{font-size:20px;margin:0 0 18px}
 h3{margin-top:0}
 .hero{display:grid;grid-template-columns:1fr 1.5fr;gap:25px;align-items:center}
 .profit{font-size:clamp(35px,6vw,58px);font-weight:bold;margin:8px 0}
-.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.metrics{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
 .metric{padding:15px;background:#f7f8fa;border-radius:9px}
 .metric span{display:block;color:#777;font-size:12px}
 .metric strong{display:block;font-size:19px;margin-top:7px}
@@ -106,7 +106,8 @@ hr{border:0;border-top:1px solid #eee;margin:20px 0}
 </div>
 <div class="metrics">
 <div class="metric"><span>Cuentas prop</span><strong id="count">0</strong></div>
-<div class="metric"><span>Cuentas fondeadas</span><strong id="fundedCount">0</strong></div>
+<div class="metric"><span>Llegaron a fondear</span><strong id="fundedEverCount">0</strong></div>
+<div class="metric"><span>Fondeadas ahora</span><strong id="fundedCount">0</strong></div>
 <div class="metric"><span>Quemadas</span><strong id="burnedCount">0</strong></div>
 <div class="metric"><span>Inversión total</span><strong id="investment">€0.00</strong></div>
 </div>
@@ -578,20 +579,22 @@ function renderCharts(){
  });
 }
 
+function reachedFunding(a){return a.status==="funded"||!!a.funded_date||movements.some(m=>m.account_id===a.id&&m.movement_type==="fondeo");}
+
 function render(){
  const firmName=id=>firms.find(f=>f.id===id)?.name||"Empresa";
  const accountName=id=>accounts.find(a=>a.id===id)?.account_name||"Cuenta";
  const tradingName=id=>tradingAccounts.find(a=>a.id===id)?.account_name||"Cuenta MT5";
  const investment=accounts.reduce((s,a)=>s+accountCostsEUR(a),0),payouts=accounts.reduce((s,a)=>s+accountPayoutsEUR(a),0),net=payouts-investment;
  $("net").textContent=money(net,"EUR");$("net").className="profit "+(net>=0?"green":"red");
- $("count").textContent=accounts.length;$("fundedCount").textContent=accounts.filter(a=>a.status==="funded").length;$("burnedCount").textContent=accounts.filter(a=>a.status==="burned").length;$("investment").textContent=money(investment,"EUR");
+ $("count").textContent=accounts.length;$("fundedEverCount").textContent=accounts.filter(reachedFunding).length;$("fundedCount").textContent=accounts.filter(a=>a.status==="funded").length;$("burnedCount").textContent=accounts.filter(a=>a.status==="burned").length;$("investment").textContent=money(investment,"EUR");
  $("firm").innerHTML=firms.map(f=>`<option value="${f.id}">${esc(f.name)}</option>`).join("");
  const selectableAccounts=accounts.filter(a=>a.status!=="burned");
  $("movementAccount").innerHTML=selectableAccounts.map(a=>`<option value="${a.id}">${esc(firmName(a.firm_id))} - ${esc(a.account_name)}</option>`).join("")||`<option value="">No hay cuentas disponibles: todas están quemadas.</option>`;
 
  $("companies").innerHTML=firms.map(f=>{
   const list=accounts.filter(a=>a.firm_id===f.id),cost=list.reduce((s,a)=>s+accountCostsEUR(a),0),paid=list.reduce((s,a)=>s+accountPayoutsEUR(a),0),result=paid-cost;
-  return `<div class="company"><h3>${esc(f.name)}</h3><p>Cuentas: <strong>${list.length}</strong></p><p>Fondeadas: <strong>${list.filter(a=>a.status==="funded").length}</strong> · Quemadas: <strong>${list.filter(a=>a.status==="burned").length}</strong></p><p>Inversión: <strong>${money(cost,"EUR")}</strong></p><p>Retiros cobrados: <strong>${money(paid,"EUR")}</strong></p><p>Resultado: <strong class="${result>=0?"green":"red"}">${money(result,"EUR")}</strong></p></div>`;
+  return `<div class="company"><h3>${esc(f.name)}</h3><p>Cuentas: <strong>${list.length}</strong></p><p>Llegaron a fondear: <strong>${list.filter(reachedFunding).length}</strong> · Fondeadas ahora: <strong>${list.filter(a=>a.status==="funded").length}</strong> · Quemadas: <strong>${list.filter(a=>a.status==="burned").length}</strong></p><p>Inversión: <strong>${money(cost,"EUR")}</strong></p><p>Retiros cobrados: <strong>${money(paid,"EUR")}</strong></p><p>Resultado: <strong class="${result>=0?"green":"red"}">${money(result,"EUR")}</strong></p></div>`;
  }).join("")||"<p>Aún no has añadido empresas.</p>";
 
  $("companyResults").innerHTML=firms.map(f=>{
